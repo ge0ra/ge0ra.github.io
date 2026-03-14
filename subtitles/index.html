@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Subtitle Player</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: #000;
+    color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Upload screen */
+  #upload-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    gap: 20px;
+  }
+  #upload-screen h1 { font-size: 1.4rem; font-weight: 400; }
+  .upload-btn {
+    background: none;
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 12px;
+    padding: 18px 36px;
+    font-size: 1.2rem;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .upload-btn:active { background: rgba(255,255,255,0.15); }
+  #file-input { display: none; }
+  #resume-btn {
+    background: none;
+    color: #aaa;
+    border: 1px solid #aaa;
+    border-radius: 8px;
+    padding: 12px 24px;
+    font-size: 1rem;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #resume-btn:active { background: rgba(255,255,255,0.1); }
+
+  /* Player screen */
+  #player-screen {
+    display: none;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  /* Subtitle display */
+  #subtitle-display {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    text-align: center;
+    font-size: 1.5rem;
+    line-height: 1.5;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Controls area */
+  #controls {
+    flex-shrink: 0;
+    padding: 16px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    align-items: center;
+  }
+
+  /* Time display */
+  #time-display {
+    font-size: 0.85rem;
+    color: #888;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Transport buttons */
+  #transport {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+  }
+  .ctrl-btn {
+    background: none;
+    color: #fff;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    width: 56px;
+    height: 56px;
+    font-size: 1rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: inherit;
+    flex-shrink: 0;
+  }
+  .ctrl-btn:active { background: rgba(255,255,255,0.15); }
+  .ctrl-btn.play-btn {
+    width: 64px;
+    height: 64px;
+    font-size: 1.3rem;
+  }
+
+  /* Speed slider */
+  #speed-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 340px;
+  }
+  #speed-label {
+    font-size: 0.85rem;
+    color: #aaa;
+    min-width: 56px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  #speed-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    background: #444;
+    border-radius: 2px;
+    outline: none;
+  }
+  #speed-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 22px;
+    height: 22px;
+    background: #fff;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+
+  /* Reset button */
+  #reset-btn {
+    background: none;
+    color: #555;
+    border: 1px solid #333;
+    border-radius: 6px;
+    padding: 6px 16px;
+    font-size: 0.75rem;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #reset-btn:active { background: rgba(255,255,255,0.05); }
+</style>
+</head>
+<body>
+
+<!-- Upload screen -->
+<div id="upload-screen">
+  <h1>Subtitle Player</h1>
+  <button class="upload-btn" id="upload-btn">Upload .srt file</button>
+  <input type="file" id="file-input" accept=".srt">
+  <button id="resume-btn" style="display:none">Resume previous session</button>
+</div>
+
+<!-- Player screen -->
+<div id="player-screen">
+  <div id="subtitle-display"></div>
+  <div id="controls">
+    <div id="time-display">00:00:00</div>
+    <div id="transport">
+      <button class="ctrl-btn" data-seek="-5">-5s</button>
+      <button class="ctrl-btn" data-seek="-1">-1s</button>
+      <button class="ctrl-btn play-btn" id="play-btn">&#9654;</button>
+      <button class="ctrl-btn" data-seek="1">+1s</button>
+      <button class="ctrl-btn" data-seek="5">+5s</button>
+    </div>
+    <div id="speed-row">
+      <span id="speed-label">1.00x</span>
+      <input type="range" id="speed-slider" min="0.80" max="1.20" step="0.01" value="1.00">
+    </div>
+    <button id="reset-btn">Reset</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  // --- SRT Parser ---
+  function parseSRT(text) {
+    const subs = [];
+    // Normalize line endings
+    const blocks = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().split(/\n\n+/);
+    for (const block of blocks) {
+      const lines = block.split('\n');
+      if (lines.length < 2) continue;
+      // Find the timecode line (skip index line)
+      let tcLine = -1;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes('-->')) { tcLine = i; break; }
+      }
+      if (tcLine === -1) continue;
+      const tc = lines[tcLine].split('-->');
+      if (tc.length !== 2) continue;
+      const start = parseTime(tc[0].trim());
+      const end = parseTime(tc[1].trim());
+      if (start === null || end === null) continue;
+      const content = lines.slice(tcLine + 1).join('\n').trim();
+      if (content) subs.push({ start, end, text: content });
+    }
+    subs.sort((a, b) => a.start - b.start);
+    return subs;
+  }
+
+  function parseTime(s) {
+    // 00:01:23,456 or 00:01:23.456
+    const m = s.match(/(\d+):(\d+):(\d+)[,.](\d+)/);
+    if (!m) return null;
+    return (+m[1]) * 3600000 + (+m[2]) * 60000 + (+m[3]) * 1000 + (+m[4]);
+  }
+
+  function formatTime(ms) {
+    if (ms < 0) ms = 0;
+    const h = Math.floor(ms / 3600000);
+    const m = Math.floor((ms % 3600000) / 60000);
+    const s = Math.floor((ms % 60000) / 1000);
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  // --- State ---
+  let subtitles = [];
+  let srtRaw = '';
+  let playing = false;
+  let elapsedMs = 0;        // virtual elapsed time in ms
+  let lastTickTime = null;   // real timestamp of last tick
+  let speed = 1.0;
+  let rafId = null;
+
+  // --- DOM ---
+  const uploadScreen = document.getElementById('upload-screen');
+  const playerScreen = document.getElementById('player-screen');
+  const uploadBtn = document.getElementById('upload-btn');
+  const fileInput = document.getElementById('file-input');
+  const resumeBtn = document.getElementById('resume-btn');
+  const subtitleDisplay = document.getElementById('subtitle-display');
+  const timeDisplay = document.getElementById('time-display');
+  const playBtn = document.getElementById('play-btn');
+  const speedSlider = document.getElementById('speed-slider');
+  const speedLabel = document.getElementById('speed-label');
+  const resetBtn = document.getElementById('reset-btn');
+
+  // --- Upload ---
+  uploadBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      srtRaw = ev.target.result;
+      subtitles = parseSRT(srtRaw);
+      if (subtitles.length === 0) {
+        alert('No subtitles found in this file.');
+        return;
+      }
+      elapsedMs = 0;
+      speed = 1.0;
+      speedSlider.value = '1.00';
+      speedLabel.textContent = '1.00x';
+      showPlayer();
+    };
+    reader.readAsText(file);
+  });
+
+  // --- Resume ---
+  function checkResume() {
+    const saved = localStorage.getItem('subplayer_state');
+    if (saved) {
+      resumeBtn.style.display = '';
+    }
+  }
+  resumeBtn.addEventListener('click', () => {
+    const saved = JSON.parse(localStorage.getItem('subplayer_state'));
+    if (!saved) return;
+    srtRaw = saved.srt;
+    subtitles = parseSRT(srtRaw);
+    elapsedMs = saved.elapsed || 0;
+    speed = saved.speed || 1.0;
+    speedSlider.value = speed.toFixed(2);
+    speedLabel.textContent = speed.toFixed(2) + 'x';
+    showPlayer();
+  });
+
+  // --- Player ---
+  function showPlayer() {
+    uploadScreen.style.display = 'none';
+    playerScreen.style.display = 'flex';
+    playing = false;
+    playBtn.innerHTML = '&#9654;';
+    renderSubtitle();
+    saveState();
+  }
+
+  function getCurrentSubtitle(ms) {
+    // Show each subtitle from its start until the next subtitle's start
+    let result = null;
+    for (let i = 0; i < subtitles.length; i++) {
+      if (ms >= subtitles[i].start) {
+        result = subtitles[i];
+      } else {
+        break;
+      }
+    }
+    return result;
+  }
+
+  function renderSubtitle() {
+    const sub = getCurrentSubtitle(elapsedMs);
+    subtitleDisplay.textContent = sub ? sub.text : '';
+    timeDisplay.textContent = formatTime(elapsedMs);
+  }
+
+  // --- Playback loop ---
+  function tick() {
+    if (!playing) return;
+    const now = performance.now();
+    if (lastTickTime !== null) {
+      const delta = now - lastTickTime;
+      elapsedMs += delta * speed;
+      if (elapsedMs < 0) elapsedMs = 0;
+    }
+    lastTickTime = now;
+    renderSubtitle();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startPlayback() {
+    playing = true;
+    lastTickTime = performance.now();
+    playBtn.innerHTML = '&#9646;&#9646;';
+    tick();
+    startAutoSave();
+  }
+
+  function pausePlayback() {
+    playing = false;
+    lastTickTime = null;
+    playBtn.innerHTML = '&#9654;';
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = null;
+    saveState();
+    stopAutoSave();
+  }
+
+  playBtn.addEventListener('click', () => {
+    if (playing) pausePlayback();
+    else startPlayback();
+  });
+
+  // --- Seek ---
+  document.querySelectorAll('[data-seek]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const delta = parseFloat(btn.dataset.seek) * 1000;
+      elapsedMs += delta;
+      if (elapsedMs < 0) elapsedMs = 0;
+      renderSubtitle();
+      saveState();
+    });
+  });
+
+  // --- Speed ---
+  speedSlider.addEventListener('input', () => {
+    speed = parseFloat(speedSlider.value);
+    speedLabel.textContent = speed.toFixed(2) + 'x';
+  });
+  speedSlider.addEventListener('change', () => saveState());
+
+  // --- Persistence ---
+  let autoSaveInterval = null;
+  function saveState() {
+    localStorage.setItem('subplayer_state', JSON.stringify({
+      srt: srtRaw,
+      elapsed: elapsedMs,
+      speed: speed
+    }));
+  }
+  function startAutoSave() {
+    stopAutoSave();
+    autoSaveInterval = setInterval(saveState, 1000);
+  }
+  function stopAutoSave() {
+    if (autoSaveInterval) { clearInterval(autoSaveInterval); autoSaveInterval = null; }
+  }
+
+  // Save on page hide (mobile browser close / tab switch)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && subtitles.length > 0) saveState();
+  });
+
+  // --- Reset ---
+  resetBtn.addEventListener('click', () => {
+    if (!confirm('Reset and go back to upload?')) return;
+    pausePlayback();
+    localStorage.removeItem('subplayer_state');
+    srtRaw = '';
+    subtitles = [];
+    elapsedMs = 0;
+    playerScreen.style.display = 'none';
+    uploadScreen.style.display = 'flex';
+    resumeBtn.style.display = 'none';
+    fileInput.value = '';
+  });
+
+  // --- Init ---
+  checkResume();
+})();
+</script>
+</body>
+</html>
